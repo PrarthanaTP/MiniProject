@@ -1,0 +1,4 @@
+# Semantic search (optional, large download: pulls in PyTorch)
+-r requirements.txt
+chromadb>=0.5
+sentence-transformers>=3.0
