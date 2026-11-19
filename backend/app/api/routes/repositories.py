@@ -3,13 +3,28 @@ import shutil
 import zipfile
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File as UploadField, HTTPException, Query, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Query,
+    UploadFile,
+)
+from fastapi import File as UploadField
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ...config import settings
 from ...database.connection import get_db
-from ...database.models import Analysis, ChatMessage, Dependency, File, Repository, Symbol
+from ...database.models import (
+    Analysis,
+    ChatMessage,
+    Dependency,
+    File,
+    Repository,
+    Symbol,
+)
 from ...rag.retriever import answer_question
 from ...services.pipeline import run_pipeline
 from ...services.repository_loader import download_github, safe_extract_zip

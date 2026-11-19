@@ -126,9 +126,7 @@ def _ts_js(tree) -> dict:
             value = node.child_by_field_name("value")
             if value is not None and value.type in ("arrow_function", "function_expression", "function"):
                 add(_text(node.child_by_field_name("name")), "function", node)
-        elif t == "import_statement":
-            imports.append({"module": spec(node.child_by_field_name("source")), "names": [], "level": 0})
-        elif t == "export_statement" and node.child_by_field_name("source") is not None:
+        elif t == "import_statement" or t == "export_statement" and node.child_by_field_name("source") is not None:
             imports.append({"module": spec(node.child_by_field_name("source")), "names": [], "level": 0})
         elif t == "call_expression":
             fn = node.child_by_field_name("function")
@@ -188,8 +186,8 @@ def _py_regex(src: str) -> dict:
     return {"symbols": symbols, "imports": imports}
 
 
-_JS_FROM = re.compile(r"""^\s*(?:import|export)\s[^'"]*?from\s*['"]([^'"]+)['"]""", re.M)
-_JS_BARE = re.compile(r"""^\s*import\s*['"]([^'"]+)['"]""", re.M)
+_JS_FROM = re.compile(r"""^\s*(?:import|export)\s[^'"]*?from\s*['"]([^'"]+)['"]""", re.MULTILINE)
+_JS_BARE = re.compile(r"""^\s*import\s*['"]([^'"]+)['"]""", re.MULTILINE)
 _JS_REQUIRE = re.compile(r"""require\(\s*['"]([^'"]+)['"]\s*\)""")
 _JS_DYNAMIC = re.compile(r"""import\(\s*['"]([^'"]+)['"]\s*\)""")
 _JS_FUNC = re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\*?\s+([A-Za-z_$][\w$]*)")

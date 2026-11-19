@@ -1,4 +1,5 @@
 from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,9 +14,6 @@ class Settings(BaseSettings):
     max_extracted_mb: int = 500
     max_files: int = 5000
     max_file_kb: int = 512
-
-    gemini_api_key: str | None = None
-    llm_model: str = "claude-sonnet-5-5"
 
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-3.5-flash-lite"

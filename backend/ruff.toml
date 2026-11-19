@@ -1,0 +1,8 @@
+[lint.per-file-ignores]
+"app/analyzer/entrypoint_detector.py" = ["BLE001", "S112"]
+"app/analyzer/language_detector.py" = ["BLE001"]
+"app/analyzer/parser.py" = ["BLE001"]
+"app/api/routes/repositories.py" = ["B008"]
+"app/rag/embedder.py" = ["BLE001", "S110"]
+"app/rag/retriever.py" = ["BLE001"]
+"app/services/overview_generator.py" = ["BLE001"]

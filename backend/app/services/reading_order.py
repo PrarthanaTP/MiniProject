@@ -10,7 +10,7 @@ def _is_test(path: str) -> bool:
 
 def compute_reading_order(g: nx.DiGraph, entry_points: list[str], limit: int = 30) -> list[dict]:
     indeg = dict(g.in_degree())
-    foundational = lambda n: (-indeg.get(n, 0), n)  # noqa: E731  most-imported first, then by name
+    foundational = lambda n: (-indeg.get(n, 0), n)
     order, why, seen = [], {}, set()
 
     def add(path, reason):

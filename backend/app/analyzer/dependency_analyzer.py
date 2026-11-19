@@ -36,10 +36,10 @@ def _resolve_python(path, imp, full, suffix):
             return [], None
         base = base[: len(base) - (level - 1)]
         prefix = ".".join(x for x in (".".join(base), mod) if x)
-        lookup = lambda m: full.get(m)  # noqa: E731  relative imports are exact
+        lookup = lambda m: full.get(m)
     else:
         prefix = mod
-        lookup = lambda m: full.get(m) or suffix.get(m)  # noqa: E731
+        lookup = lambda m: full.get(m) or suffix.get(m)
 
     targets = []
     for n in names:

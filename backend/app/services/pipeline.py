@@ -1,8 +1,8 @@
 """The background job: load -> scan -> parse -> graph -> index -> summarize -> persist."""
 import logging
 import shutil
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from ..analyzer.dependency_analyzer import build_graph, find_cycles
 from ..analyzer.entrypoint_detector import detect_entry_points
