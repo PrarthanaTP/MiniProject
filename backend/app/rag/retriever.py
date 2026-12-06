@@ -161,8 +161,9 @@ def retrieve(repo_id: str, question: str, k: int = 6) -> list[dict]:
         elif documentation_query:
             if is_docs:
                 fused[i] *= 1.5
-            if workflow_query:
-                symbol = (chunks[i].get("symbol") or "").lower()
+
+        if workflow_query:
+            symbol = (chunks[i].get("symbol") or "").lower()
 
             if path.endswith("/core.py") or path == "src/click/core.py":
                 fused[i] *= 1.8
