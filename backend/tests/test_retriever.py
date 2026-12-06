@@ -1,9 +1,11 @@
-"""Regression tests for retrieval classification and ranking (BUG-001)."""
+"""Regression tests for documentation retrieval and query classification."""
 import pytest
 
+from app.analyzer.language_detector import detect
+from app.analyzer.scanner import CODE_LANGS, is_doc_path, scan
 from app.config import settings
 from app.rag.chunker import chunk_file, save_chunks
-from app.rag.retriever import NOT_FOUND, answer_question, forget, retrieve
+from app.rag.retriever import MISSING_DOCS, NOT_FOUND, answer_question, forget, retrieve
 
 
 def _index_repo(repo_id: str, files: list[tuple[str, str | None, str, list[dict]]]) -> None:
@@ -22,14 +24,14 @@ def sample_doc_repo():
         [
             (
                 "README.md",
-                None,
-                "# Project README\n\nThis documentation explains how to install and use the project.\n",
+                "markdown",
+                "# Project Overview\n\nSetup steps and usage notes for developers.\n",
                 [],
             ),
             (
                 "docs/guide.md",
-                None,
-                "# User Guide\n\nDocumentation for configuration and setup.\n",
+                "markdown",
+                "# User Guide\n\nConfiguration options and troubleshooting tips.\n",
                 [],
             ),
             (
@@ -38,10 +40,27 @@ def sample_doc_repo():
                 (
                     "def login(username, password):\n"
                     "    \"\"\"Verify the user's password against stored credentials.\"\"\"\n"
-                    "    # See documentation for password hashing notes.\n"
+                    "    # Available repository helper for authentication.\n"
                     "    return bool(username and password)\n"
                 ),
                 [{"name": "login", "kind": "function", "start_line": 1, "end_line": 4}],
+            ),
+            (
+                "src/retriever_notes.py",
+                "python",
+                (
+                    "def explain_available_repository_documentation():\n"
+                    "    \"\"\"Contains the words documentation, available, repository, explain.\"\"\"\n"
+                    "    return 'any'\n"
+                ),
+                [
+                    {
+                        "name": "explain_available_repository_documentation",
+                        "kind": "function",
+                        "start_line": 1,
+                        "end_line": 3,
+                    }
+                ],
             ),
             (
                 "src/core.py",
@@ -71,14 +90,38 @@ def sample_doc_repo():
     forget(repo_id)
 
 
-def test_documentation_question_with_docs(sample_doc_repo):
+def test_documentation_question_when_readme_lacks_word_documentation(sample_doc_repo):
     hits = retrieve(sample_doc_repo, "Is there any documentation?")
     assert hits
-    assert hits[0]["path"] in {"README.md", "docs/guide.md"}
+    assert hits[0]["path"] == "README.md"
+    assert all(is_doc_path(h["path"]) for h in hits)
 
     res = answer_question(sample_doc_repo, "Is there any documentation?")
     assert res["mode"] == "extractive"
-    assert any(ref["path"] in {"README.md", "docs/guide.md"} for ref in res["references"])
+    assert res["references"][0]["path"] == "README.md"
+    assert all(is_doc_path(ref["path"]) for ref in res["references"])
+
+
+def test_explain_documentation_available_in_repository(sample_doc_repo):
+    hits = retrieve(sample_doc_repo, "Explain the documentation available in this repository.")
+    assert hits
+    assert hits[0]["path"] == "README.md"
+    assert {h["path"] for h in hits} <= {"README.md", "docs/guide.md"}
+
+    res = answer_question(sample_doc_repo, "Explain the documentation available in this repository.")
+    assert res["mode"] == "extractive"
+    assert res["references"][0]["path"] == "README.md"
+    assert all(is_doc_path(ref["path"]) for ref in res["references"])
+
+
+def test_where_is_readme_question(sample_doc_repo):
+    hits = retrieve(sample_doc_repo, "Where is the README file?")
+    assert hits
+    assert hits[0]["path"] == "README.md"
+
+    res = answer_question(sample_doc_repo, "Where is the README file?")
+    assert res["mode"] == "extractive"
+    assert res["references"][0]["path"] == "README.md"
 
 
 def test_readme_question_with_readme(sample_doc_repo):
@@ -113,46 +156,105 @@ def test_workflow_question(sample_doc_repo):
     assert any(ref["path"] == "src/core.py" for ref in res["references"])
 
 
-def test_documentation_question_without_readme():
+def test_documentation_question_without_readme_and_with_includes_any():
     repo_without_docs = "test-retriever-no-docs"
     _index_repo(
         repo_without_docs,
         [
             (
-                "src/math_utils.py",
-                "python",
-                "def add(a, b):\n    return a + b\n",
-                [{"name": "add", "kind": "function", "start_line": 1, "end_line": 2}],
+                "src/lib/assistant.js",
+                "javascript",
+                (
+                    "export function includesAny(text, words) {\n"
+                    "  return words.some((w) => text.includes(w));\n"
+                    "}\n"
+                ),
+                [{"name": "includesAny", "kind": "function", "start_line": 1, "end_line": 3}],
             ),
-        ],
-    )
-    try:
-        assert retrieve(repo_without_docs, "Is there any documentation?") == []
-        res = answer_question(repo_without_docs, "Does this repository contain a README?")
-        assert res == {"answer": NOT_FOUND, "references": [], "mode": "none"}
-    finally:
-        forget(repo_without_docs)
-
-    # Even when a source file mentions "documentation" with no README/docs present,
-    # documentation_query must not crash with NameError on `symbol`.
-    repo_mentioning_docs = "test-retriever-no-readme-mention"
-    _index_repo(
-        repo_mentioning_docs,
-        [
             (
                 "src/service.py",
                 "python",
-                "def run():\n    \"\"\"Placeholder documentation note.\"\"\"\n    return 1\n",
+                "def run():\n    \"\"\"Placeholder documentation note for any caller.\"\"\"\n    return 1\n",
                 [{"name": "run", "kind": "function", "start_line": 1, "end_line": 3}],
             ),
         ],
     )
     try:
-        hits = retrieve(repo_mentioning_docs, "Is there any documentation?")
-        assert hits
-        assert hits[0]["path"] == "src/service.py"
-        res = answer_question(repo_mentioning_docs, "Is there any documentation?")
-        assert res["mode"] == "extractive"
-        assert res["references"][0]["path"] == "src/service.py"
+        assert retrieve(repo_without_docs, "Is there any documentation?") == []
+        assert retrieve(repo_without_docs, "Explain the documentation available in this repository.") == []
+
+        res = answer_question(repo_without_docs, "Is there any documentation?")
+        assert res == {"answer": MISSING_DOCS, "references": [], "mode": "none"}
+
+        res_readme = answer_question(repo_without_docs, "Does this repository contain a README?")
+        assert res_readme == {"answer": MISSING_DOCS, "references": [], "mode": "none"}
+
+        # Normal non-doc question in the same repo still returns NOT_FOUND when unrelated
+        unrelated = answer_question(repo_without_docs, "quantum chromodynamics lattice")
+        assert unrelated == {"answer": NOT_FOUND, "references": [], "mode": "none"}
     finally:
-        forget(repo_mentioning_docs)
+        forget(repo_without_docs)
+
+
+def test_documentation_question_with_llm_missing_docs_skips_llm(monkeypatch):
+    repo_without_docs = "test-retriever-llm-no-docs"
+    _index_repo(
+        repo_without_docs,
+        [
+            (
+                "src/lib/assistant.js",
+                "javascript",
+                "export function includesAny(a, b) { return true; }\n",
+                [{"name": "includesAny", "kind": "function", "start_line": 1, "end_line": 1}],
+            ),
+        ],
+    )
+    called = []
+    monkeypatch.setattr("app.rag.retriever.llm_available", lambda: True)
+    monkeypatch.setattr("app.rag.retriever.complete", lambda *args, **kwargs: called.append(args) or "should not run")
+    try:
+        res = answer_question(repo_without_docs, "Is there any documentation?")
+        assert res == {"answer": MISSING_DOCS, "references": [], "mode": "none"}
+        assert called == []
+    finally:
+        forget(repo_without_docs)
+
+
+@pytest.mark.parametrize("readme_name", ["README", "README.txt", "README.rst"])
+def test_readme_variants_scanned_indexed_and_not_counted_as_languages(tmp_path, readme_name):
+    (tmp_path / readme_name).write_text("Project summary and quickstart instructions.\n", encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "usage.md").write_text("# Usage\n\nRun the app.\n", encoding="utf-8")
+    (tmp_path / "app.py").write_text("def main():\n    return 1\n", encoding="utf-8")
+
+    scanned = scan(tmp_path)
+    assert readme_name in scanned["texts"]
+    assert "docs/usage.md" in scanned["texts"]
+
+    tech = detect(scanned["files"], scanned["texts"])
+    assert [lang["name"] for lang in tech["languages"]] == ["python"]
+    assert tech["languages"][0]["files"] == 1
+    assert tech["languages"][0]["lines"] == 2
+    assert tech["languages"][0]["percent"] == 100.0
+
+    chunks = []
+    for f in scanned["files"]:
+        if f["path"] in scanned["texts"] and (
+            f["language"] in CODE_LANGS or f["language"] == "markdown" or is_doc_path(f["path"])
+        ):
+            chunks.extend(chunk_file(f["path"], f["language"], scanned["texts"][f["path"]], []))
+
+    repo_id = f"test-readme-variant-{readme_name.replace('.', '-')}"
+    save_chunks(settings.index_dir, repo_id, chunks)
+    forget(repo_id)
+    try:
+        hits = retrieve(repo_id, "Is there any documentation?")
+        assert hits
+        assert hits[0]["path"] == readme_name
+        assert {h["path"] for h in hits} == {readme_name, "docs/usage.md"}
+
+        res = answer_question(repo_id, "Where is the README file?")
+        assert res["mode"] == "extractive"
+        assert res["references"][0]["path"] == readme_name
+    finally:
+        forget(repo_id)

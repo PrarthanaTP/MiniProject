@@ -1,6 +1,8 @@
 """Hybrid retrieval (BM25 + optional vectors) and grounded answer generation."""
 import logging
+import re
 
+from ..analyzer.scanner import README_FILENAMES, is_doc_path
 from ..config import settings
 from .chunker import load_chunks
 from .embedder import vector_search
@@ -12,12 +14,44 @@ MAX_VECTOR_DISTANCE = 0.8  # cosine distance; tune on your own test questions
 _cache: dict[str, tuple[list[dict], BM25]] = {}
 
 NOT_FOUND = "I can't establish that from the code I indexed. Try naming a file, function or feature."
+MISSING_DOCS = "This repository does not contain a README or Markdown documentation files."
 SYSTEM = (
     "You answer questions about a codebase using ONLY the numbered snippets provided. "
     "Cite snippets inline like [1]. If the snippets do not contain the answer, say you cannot "
     "establish it from the retrieved code. Never invent files, functions or behaviour. "
     "Be concise and practical: the reader is a new developer."
 )
+_DOC_TERMS = (
+    "documentation",
+    "tutorial",
+    "guide",
+    "readme",
+    "installation",
+    "getting started",
+)
+_DOC_WORD_RE = re.compile(r"\bdocs\b")
+
+
+def _is_documentation_query(question: str) -> bool:
+    q = question.lower()
+    return any(term in q for term in _DOC_TERMS) or bool(_DOC_WORD_RE.search(q))
+
+
+def _is_root_readme(path: str) -> bool:
+    norm = path.replace("\\", "/").lower()
+    return "/" not in norm and norm in README_FILENAMES
+
+
+def _doc_priority(path: str, *, is_first_root_readme: bool = False) -> float:
+    norm = path.replace("\\", "/").lower()
+    name = norm.rsplit("/", 1)[-1]
+    if _is_root_readme(norm):
+        return 0.035 if is_first_root_readme else 0.018
+    if name in README_FILENAMES:
+        return 0.010
+    if norm.startswith("docs/") or "/docs/" in norm:
+        return 0.005
+    return 0.002
 
 
 def _load(repo_id: str):
@@ -54,13 +88,8 @@ def retrieve(repo_id: str, question: str, k: int = 6) -> list[dict]:
         )
     )
 
-    documentation_query = any(
-        term in q
-        for term in (
-            "documentation", "tutorial", "guide", "readme",
-            "installation", "getting started", "examples",
-        )
-    )
+    documentation_query = _is_documentation_query(question)
+    example_query = "examples" in q
     workflow_query = any(
     term in q
     for term in (
@@ -94,6 +123,25 @@ def retrieve(repo_id: str, question: str, k: int = 6) -> list[dict]:
     for rank, hit in enumerate(vector_search(repo_id, question, candidate_k)):
         if hit["distance"] <= MAX_VECTOR_DISTANCE:
             fused[hit["i"]] = fused.get(hit["i"], 0) + 1 / (60 + rank)
+
+    if documentation_query and not architecture_query and not workflow_query:
+        doc_indices = [i for i, c in enumerate(chunks) if is_doc_path(c["path"])]
+        if not doc_indices:
+            return []
+
+        doc_scores: dict[int, float] = {}
+        root_readme_first_seen = False
+        for i in doc_indices:
+            path = chunks[i]["path"]
+            is_root = _is_root_readme(path)
+            score = fused.get(i, 0.0) * 1.5
+            score += _doc_priority(path, is_first_root_readme=is_root and not root_readme_first_seen)
+            if is_root:
+                root_readme_first_seen = True
+            doc_scores[i] = score
+
+        top = sorted(doc_scores, key=lambda i: (-doc_scores[i], i))[:k]
+        return [chunks[i] for i in top]
 
     # For architecture questions, also include relevant Python source files.
     if architecture_query or workflow_query:
@@ -133,11 +181,7 @@ def retrieve(repo_id: str, question: str, k: int = 6) -> list[dict]:
         path = chunks[i]["path"].replace("\\", "/").lower()
 
         is_test = _looks_like_test(path)
-        is_docs = (
-            path.startswith("docs/")
-            or "/docs/" in path
-            or path.endswith(".md")
-        )
+        is_docs = is_doc_path(path)
         is_example = "example" in path or "demo" in path
         is_python_source = (
             path.endswith(".py")
@@ -158,7 +202,7 @@ def retrieve(repo_id: str, question: str, k: int = 6) -> list[dict]:
             if is_example:
                 fused[i] *= 0.7
 
-        elif documentation_query:
+        elif documentation_query or example_query:
             if is_docs:
                 fused[i] *= 1.5
 
@@ -200,12 +244,23 @@ def _refs(hits: list[dict]) -> list[dict]:
 def answer_question(repo_id: str, question: str) -> dict:
     hits = retrieve(repo_id, question)
     if not hits:
+        if _is_documentation_query(question) and not any(is_doc_path(c["path"]) for c in _load(repo_id)[0]):
+            return {"answer": MISSING_DOCS, "references": [], "mode": "none"}
         return {"answer": NOT_FOUND, "references": [], "mode": "none"}
     refs = _refs(hits)  # references come from retrieved chunks only, never from model output
     if llm_available():
         context = "\n\n".join(f"[{i + 1}] {h['text']}" for i, h in enumerate(hits))
+        if _is_documentation_query(question):
+            chunks, _ = _load(repo_id)
+            doc_paths = sorted({c["path"] for c in chunks if is_doc_path(c["path"])})
+            user_prompt = (
+                f"Documentation files in repository: {', '.join(doc_paths)}\n\n"
+                f"Snippets:\n{context}\n\nQuestion: {question}"
+            )
+        else:
+            user_prompt = f"Snippets:\n{context}\n\nQuestion: {question}"
         try:
-            text = complete(SYSTEM, f"Snippets:\n{context}\n\nQuestion: {question}", max_tokens=900)
+            text = complete(SYSTEM, user_prompt, max_tokens=900)
             return {"answer": text, "references": refs, "mode": "llm"}
         except Exception as exc:
             log.warning("LLM call failed, returning extractive answer: %s", exc)
