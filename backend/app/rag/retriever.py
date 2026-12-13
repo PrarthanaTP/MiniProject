@@ -16,10 +16,22 @@ _cache: dict[str, tuple[list[dict], BM25]] = {}
 NOT_FOUND = "I can't establish that from the code I indexed. Try naming a file, function or feature."
 MISSING_DOCS = "This repository does not contain a README or Markdown documentation files."
 SYSTEM = (
-    "You answer questions about a codebase using ONLY the numbered snippets provided. "
-    "Cite snippets inline like [1]. If the snippets do not contain the answer, say you cannot "
-    "establish it from the retrieved code. Never invent files, functions or behaviour. "
-    "Be concise and practical: the reader is a new developer."
+    "You answer questions about a codebase using the provided repository analysis context "
+    "and numbered code snippets. "
+    "Cite code snippets inline using references like [1]. "
+    "Never invent files, functions, technologies or behaviour. "
+    "If the available context does not establish an answer, clearly say so. "
+
+    "For questions asking about the overall project workflow, complete application workflow, "
+    "or how the project works, explain the complete end-to-end process in execution order. "
+    "Cover the relevant stages such as repository ingestion, file scanning, parsing, "
+    "technology detection, dependency analysis, indexing and chatbot response generation, "
+    "but only when supported by the repository context. "
+    "Explain how the important modules and files connect. "
+    "Do not focus only on one algorithm, function, or individual feature. "
+
+    "For questions about a specific feature or function, explain only that feature's workflow. "
+    "Be concise, structured and practical: the reader is a new developer."
 )
 _DOC_TERMS = (
     "documentation",
@@ -35,6 +47,59 @@ _DOC_WORD_RE = re.compile(r"\bdocs\b")
 def _is_documentation_query(question: str) -> bool:
     q = question.lower()
     return any(term in q for term in _DOC_TERMS) or bool(_DOC_WORD_RE.search(q))
+
+
+def _is_overall_workflow_query(question: str) -> bool:
+    q = question.lower()
+
+    overall_terms = (
+        # General project workflow
+        "workflow of this project",
+        "project workflow",
+        "application workflow",
+        "overall workflow",
+        "how this project works",
+        "how the project works",
+        "how does this project work",
+        "end-to-end flow",
+        "end to end flow",
+        "complete workflow",
+        "overall flow of the project",
+
+        # Repository ingestion and upload
+        "repository upload",
+        "upload repository",
+        "github repository",
+        "github upload",
+        "repository ingestion",
+        "github ingestion",
+        "load repository",
+        "loading repository",
+        "clone repository",
+        "repository processing",
+
+        # Processing pipeline
+        "processing pipeline",
+        "execution pipeline",
+        "end-to-end pipeline",
+        "end to end pipeline",
+        "complete pipeline",
+        "ingestion to analysis",
+        "upload to analysis",
+        "upload to processing",
+        "repository analysis flow",
+
+        # Source-code tracing for complete project workflows
+        "complete source code workflow",
+        "trace the complete project workflow",
+        "trace the entire project workflow",
+        "execution order of the project",
+        "which function starts processing",
+        "function that starts processing",
+    )
+
+    return any(term in q for term in overall_terms)
+
 
 
 def _is_root_readme(path: str) -> bool:
@@ -71,44 +136,101 @@ def forget(repo_id: str) -> None:
     _cache.pop(repo_id, None)
 
 
-def retrieve(repo_id: str, question: str, k: int = 6) -> list[dict]:
+def retrieve(repo_id: str, question: str, k: int = 6, analysis_context: dict | None = None) -> list[dict]:
     chunks, bm25 = _load(repo_id)
     if not chunks:
         return []
 
     q = question.lower()
+    overall_workflow_query = _is_overall_workflow_query(question)
+
+    if overall_workflow_query:
+        k = max(k, 10)
 
     architecture_query = any(
+    term in q
+    for term in (
+        "architecture",
+        "architectural",
+        "main components",
+        "core modules",
+        "module structure",
+        "project structure",
+        "execution flow",
+        "how components interact",
+        "how the project works",
+        "source code structure",
+        "actual implementation",
+        "source code implementation",
+        "complete workflow",
+        "overall workflow",
+        "execution order",
+    )
+)
+
+    
+    source_only_query = any(
         term in q
         for term in (
-            "architecture", "architectural", "main components",
-            "core modules", "module structure", "project structure",
-            "execution flow", "how components interact",
-            "how the project works", "source code structure",
+            "using only the actual source code",
+            "using only source code",
+            "actual source code",
+            "source code only",
+            "do not use readme",
+            "do not use documentation",
+            "without using readme",
+            "without documentation",
+            "actual implementation",
+            "source code implementation",
         )
     )
+
 
     documentation_query = _is_documentation_query(question)
     example_query = "examples" in q
     workflow_query = any(
-    term in q
-    for term in (
-        "execution flow",
-        "execution sequence",
-        "workflow",
-        "process command",
-        "process arguments",
-        "command-line arguments",
-        "callback executes",
-        "callback execution",
-        "invocation sequence",
-        "how does it work",
-        "how does the code work",
-        "trace the process",
-        "step by step",
-        "how modules interact",
+    	term in q
+    	for term in (
+        	"execution flow",
+        	"execution sequence",
+        	"workflow",
+        	"process command",
+        	"process arguments",
+        	"command-line arguments",
+        	"callback executes",
+        	"callback execution",
+        	"invocation sequence",
+        	"how does it work",
+        	"how does the code work",
+        	"trace the process",
+        	"step by step",
+        	"how modules interact",
+
+        	# Repository upload and ingestion
+        	"upload repository",
+        	"repository upload",
+        	"github repository",
+        	"github upload",
+        	"repository ingestion",
+        	"github ingestion",
+        	"load repository",
+        	"loading repository",
+        	"clone repository",
+        	"repository processing",
+
+        	# Implementation tracing
+        	"processing pipeline",
+        	"execution pipeline",
+        	"function that starts",
+        	"which function",
+        	"api endpoint",
+        	"actual source code",
+        	"source code workflow",
+        	"from upload to",
+        	"from ingestion to",
+    	)
     )
-)
+
 
     candidate_k = k * 4
     fused: dict[int, float] = {}
@@ -118,6 +240,38 @@ def retrieve(repo_id: str, question: str, k: int = 6) -> list[dict]:
 
     for rank, (i, _score) in enumerate(keyword_hits):
         fused[i] = fused.get(i, 0) + 1 / (60 + rank)
+
+    # Prioritize files identified by the repository analysis
+    # for questions about the complete project workflow.
+    if overall_workflow_query and analysis_context:
+        important_paths = []
+
+        important_paths.extend(
+            item["path"]
+            for item in analysis_context.get("entry_points", [])
+            if isinstance(item, dict) and item.get("path")
+        )
+
+        important_paths.extend(
+            item["path"]
+            for item in analysis_context.get("reading_order", [])
+            if isinstance(item, dict) and item.get("path")
+        )
+
+        important_paths = {
+            str(path).replace("\\", "/").lower()
+            for path in important_paths
+        }
+
+        for i, chunk in enumerate(chunks):
+            chunk_path = chunk["path"].replace("\\", "/").lower()
+
+            if chunk_path in important_paths:
+                fused[i] = fused.get(i, 0) + 0.08
+
+            # Include the root README as useful project context.
+            if _is_root_readme(chunk_path):
+                fused[i] = fused.get(i, 0) + 0.06
 
     # Vector retrieval
     for rank, hit in enumerate(vector_search(repo_id, question, candidate_k)):
@@ -143,59 +297,64 @@ def retrieve(repo_id: str, question: str, k: int = 6) -> list[dict]:
         top = sorted(doc_scores, key=lambda i: (-doc_scores[i], i))[:k]
         return [chunks[i] for i in top]
 
-    # For architecture questions, also include relevant Python source files.
-    if architecture_query or workflow_query:
+   
+     # Include relevant source files for architecture and workflow questions.
+    if architecture_query or workflow_query or overall_workflow_query:
         source_hits = bm25.search(question, k * 8)
 
-        for rank, (i, _score) in enumerate(source_hits):
-            path = chunks[i]["path"].replace("\\", "/").lower()
-
-            is_python = path.endswith(".py")
-            is_source = "/src/" in f"/{path}" or path.startswith("src/")
-            is_test = _looks_like_test(path)
-
-            if is_python and is_source and not is_test:
-                fused[i] = fused.get(i, 0) + 1 / (60 + rank)
-
-        if workflow_query:
-            execution_query = (
-                "Command main make_context parse_args invoke "
-                "Context invoke Parameter process_value "
-                "type_cast_value callback"
+        code_extensions = (
+            ".py", ".js", ".jsx", ".ts", ".tsx",
+            ".java", ".c", ".cpp", ".h", ".hpp",
+            ".go", ".rs", ".php", ".rb",
         )
 
-            execution_hits = bm25.search(execution_query, k * 12)
+        # Identify files that have function-level chunks.
+        files_with_symbols = {
+            chunks[i]["path"].replace("\\", "/").lower()
+            for i, _score in source_hits
+            if chunks[i].get("symbol")
+        }
 
-            for rank, (i, _score) in enumerate(execution_hits):
-                path = chunks[i]["path"].replace("\\", "/").lower()
+        for rank, (i, _score) in enumerate(source_hits):
+            chunk = chunks[i]
+            path = chunk["path"].replace("\\", "/").lower()
 
-                if (
-                    path.endswith(".py")
-                    and (path.startswith("src/") or "/src/" in path)
-                    and not _looks_like_test(path)
-                ):
-                    fused[i] = fused.get(i, 0) + 3 / (60 + rank)
+            is_code_file = path.endswith(code_extensions)
+            is_test = _looks_like_test(path)
+            has_symbol = bool(chunk.get("symbol"))
 
+            if is_code_file and not is_test:
+                fused[i] = fused.get(i, 0) + 1 / (60 + rank)
+
+            if workflow_query and not overall_workflow_query:
+                if has_symbol:
+                    fused[i] = fused.get(i, 0) + 0.20
+                elif path in files_with_symbols:
+                    # Avoid duplicate full-file chunks when function chunks exist.
+                    fused[i] = fused.get(i, 0) * 0.10
+
+    
     # Ranking adjustments
-    for i in fused:
+    for i in list(fused):
         path = chunks[i]["path"].replace("\\", "/").lower()
 
         is_test = _looks_like_test(path)
         is_docs = is_doc_path(path)
         is_example = "example" in path or "demo" in path
-        is_python_source = (
-            path.endswith(".py")
-            and (path.startswith("src/") or "/src/" in path)
-            and not is_test
-        )
+
+        # Source-code-only questions must not return documentation chunks.
+        if source_only_query and is_docs:
+            del fused[i]
+            continue
 
         if is_test:
             fused[i] *= 0.6
 
-        if architecture_query or workflow_query:
-            if is_python_source:
-                fused[i] *= 1.8
+        if overall_workflow_query:
+            if is_example:
+                fused[i] *= 0.7
 
+        elif architecture_query or workflow_query:
             if is_docs:
                 fused[i] *= 0.65
 
@@ -204,25 +363,6 @@ def retrieve(repo_id: str, question: str, k: int = 6) -> list[dict]:
 
         elif documentation_query or example_query:
             if is_docs:
-                fused[i] *= 1.5
-
-        if workflow_query:
-            symbol = (chunks[i].get("symbol") or "").lower()
-
-            if path.endswith("/core.py") or path == "src/click/core.py":
-                fused[i] *= 1.8
-
-            if any(
-                term in symbol
-                for term in (
-                    "parse",
-                    "invoke",
-                    "process",
-                    "context",
-                    "callback",
-                    "command",
-                )
-            ):
                 fused[i] *= 1.5
 
     top = sorted(fused, key=lambda i: -fused[i])[:k]
@@ -241,33 +381,84 @@ def _refs(hits: list[dict]) -> list[dict]:
     return refs
 
 
-def answer_question(repo_id: str, question: str) -> dict:
-    hits = retrieve(repo_id, question)
+
+def answer_question(
+    repo_id: str,
+    question: str,
+    analysis_context: dict | None = None,
+) -> dict:
+    overall_workflow_query = _is_overall_workflow_query(question)
+
+    hits = retrieve(
+        repo_id,
+        question,
+        analysis_context=analysis_context,
+    )
+
     if not hits:
-        if _is_documentation_query(question) and not any(is_doc_path(c["path"]) for c in _load(repo_id)[0]):
+        if _is_documentation_query(question) and not any(
+            is_doc_path(c["path"]) for c in _load(repo_id)[0]
+        ):
             return {"answer": MISSING_DOCS, "references": [], "mode": "none"}
+
         return {"answer": NOT_FOUND, "references": [], "mode": "none"}
-    refs = _refs(hits)  # references come from retrieved chunks only, never from model output
+
+    refs = _refs(hits)
+
     if llm_available():
-        context = "\n\n".join(f"[{i + 1}] {h['text']}" for i, h in enumerate(hits))
+        context = "\n\n".join(
+            f"[{i + 1}] {h['text']}" for i, h in enumerate(hits)
+        )
+
+        project_context = ""
+
+        if overall_workflow_query and analysis_context:
+            project_context = (
+                "\n\nRepository Analysis Context:\n"
+                f"Overview: {analysis_context.get('overview', '')}\n"
+                f"Technologies: {analysis_context.get('technologies', {})}\n"
+                f"Entry Points: {analysis_context.get('entry_points', [])}\n"
+                f"Recommended Reading Order: "
+                f"{analysis_context.get('reading_order', [])}\n"
+            )
+
         if _is_documentation_query(question):
             chunks, _ = _load(repo_id)
-            doc_paths = sorted({c["path"] for c in chunks if is_doc_path(c["path"])})
+            doc_paths = sorted({
+                c["path"] for c in chunks if is_doc_path(c["path"])
+            })
+
             user_prompt = (
                 f"Documentation files in repository: {', '.join(doc_paths)}\n\n"
+                f"{project_context}\n"
                 f"Snippets:\n{context}\n\nQuestion: {question}"
             )
         else:
-            user_prompt = f"Snippets:\n{context}\n\nQuestion: {question}"
+            user_prompt = (
+                f"{project_context}\n"
+                f"Snippets:\n{context}\n\nQuestion: {question}"
+            )
+
         try:
-            text = complete(SYSTEM, user_prompt, max_tokens=900)
+            text = complete(SYSTEM, user_prompt, max_tokens=1200)
             return {"answer": text, "references": refs, "mode": "llm"}
+
         except Exception as exc:
-            log.warning("LLM call failed, returning extractive answer: %s", exc)
-    lines = [f"- `{r['path']}` lines {r['start_line']}-{r['end_line']}" + (f" ({r['symbol']})" if r["symbol"] else "")
-             for r in refs]
+            log.warning(
+                "LLM call failed, returning extractive answer: %s", exc
+            )
+
+    lines = [
+        f"- `{r['path']}` lines {r['start_line']}-{r['end_line']}"
+        + (f" ({r['symbol']})" if r["symbol"] else "")
+        for r in refs
+    ]
+
     return {
-        "answer": "No language model is configured, so here are the most relevant places in the code:\n\n" + "\n".join(lines),
+        "answer": (
+            "No language model is configured, so here are the most "
+            "relevant places in the code:\n\n" + "\n".join(lines)
+        ),
         "references": refs,
         "mode": "extractive",
     }
