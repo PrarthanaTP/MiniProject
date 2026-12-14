@@ -71,7 +71,7 @@ export default function Dashboard() {
             </NavLink>
           ))}
         </nav>
-        <main className="min-w-0 flex-1 p-5 md:p-8">
+        <main className="min-w-0 flex-1 px-3 py-5 md:px-4 md:py-6">
           <Outlet />
         </main>
       </div>
