@@ -233,10 +233,30 @@ def chat_history(repo_id: str, db: Session = Depends(get_db)):
 @router.post("/{repo_id}/chat")
 def chat(repo_id: str, body: ChatIn, db: Session = Depends(get_db)):
     _ready(db, repo_id)
-    result = answer_question(repo_id, body.question.strip())
-    db.add(ChatMessage(repo_id=repo_id, question=body.question.strip(),
-                       answer=result["answer"], references=result["references"]))
+
+    analysis = _analysis(db, repo_id)
+
+    analysis_context = {
+        "overview": analysis.overview,
+        "technologies": analysis.technologies or {},
+        "entry_points": analysis.entry_points or [],
+        "reading_order": (analysis.reading_order or [])[:10],
+    }
+
+    result = answer_question(
+        repo_id,
+        body.question.strip(),
+        analysis_context=analysis_context,
+    )
+
+    db.add(ChatMessage(
+        repo_id=repo_id,
+        question=body.question.strip(),
+        answer=result["answer"],
+        references=result["references"],
+    ))
     db.commit()
+
     return result
 
 

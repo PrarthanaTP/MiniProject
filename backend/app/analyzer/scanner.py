@@ -19,6 +19,20 @@ LANG_BY_EXT = {
 CODE_LANGS = {"python", "javascript", "typescript"}  # languages we parse deeply
 DATA_LANGS = {"markdown", "json", "yaml", "toml"}  # counted as docs/config, not "languages"
 MANIFESTS = {"package.json", "requirements.txt", "pyproject.toml"}
+README_FILENAMES = {"readme", "readme.md", "readme.markdown", "readme.txt", "readme.rst"}
+DOC_EXTENSIONS = {"", ".md", ".markdown", ".txt", ".rst"}
+
+
+def is_doc_path(path: str) -> bool:
+    """Return True for README variants, Markdown files, and text/rst docs under docs/."""
+    norm = path.replace("\\", "/").lower()
+    name = norm.rsplit("/", 1)[-1]
+    if name in README_FILENAMES or name.endswith((".md", ".markdown")):
+        return True
+    if norm.startswith("docs/") or "/docs/" in norm:
+        ext = f".{name.rsplit('.', 1)[-1]}" if "." in name else ""
+        return ext in DOC_EXTENSIONS
+    return False
 
 
 def scan(root, max_files: int = 5000, max_file_kb: int = 512) -> dict:
@@ -55,7 +69,7 @@ def scan(root, max_files: int = 5000, max_file_kb: int = 512) -> dict:
             lang = LANG_BY_EXT.get(ext)
             lines = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
             files.append({"path": rel, "name": name, "ext": ext, "language": lang, "size": size, "lines": lines})
-            if lang in CODE_LANGS or lang == "markdown" or name in MANIFESTS:
+            if lang in CODE_LANGS or lang == "markdown" or name in MANIFESTS or is_doc_path(rel):
                 texts[rel] = text
     return {
         "files": files,

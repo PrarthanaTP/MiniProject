@@ -8,7 +8,7 @@ from ..analyzer.dependency_analyzer import build_graph, find_cycles
 from ..analyzer.entrypoint_detector import detect_entry_points
 from ..analyzer.language_detector import detect
 from ..analyzer.parser import parse_file
-from ..analyzer.scanner import CODE_LANGS, scan
+from ..analyzer.scanner import CODE_LANGS, is_doc_path, scan
 from ..config import settings
 from ..database.connection import SessionLocal
 from ..database.models import Analysis, Dependency, File, Repository, Symbol
@@ -61,7 +61,9 @@ def run_pipeline(repo_id: str, load: Callable[[], Path]) -> None:
         stage("embedding")
         chunks = []
         for f in files:
-            if f["path"] in texts and (f["language"] in CODE_LANGS or f["language"] == "markdown"):
+            if f["path"] in texts and (
+                f["language"] in CODE_LANGS or f["language"] == "markdown" or is_doc_path(f["path"])
+            ):
                 chunks += chunk_file(f["path"], f["language"], texts[f["path"]], symbols_by_path.get(f["path"], []))
         save_chunks(settings.index_dir, repo_id, chunks)
         forget(repo_id)
