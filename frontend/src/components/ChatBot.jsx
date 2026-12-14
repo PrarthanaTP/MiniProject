@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import { askQuestion, errorMessage, getChat } from "../services/api.js";
+import MermaidDiagram from "./MermaidDiagram.jsx";
 
 const STARTERS = [
   "Where does the application start?",
@@ -73,7 +74,27 @@ export default function ChatBot({ repoId }) {
         {items.map((m, i) => (
           <div key={i} className="space-y-3">
             <p className="font-medium">{m.question}</p>
-            <div className="md"><ReactMarkdown>{m.answer}</ReactMarkdown></div>
+            <div className="md">
+  <ReactMarkdown
+    components={{
+      code({ className, children, ...props }) {
+        const language = /language-(\w+)/.exec(className || "")?.[1];
+
+        if (language === "mermaid") {
+          return <MermaidDiagram chart={String(children).replace(/\n$/, "")} />;
+        }
+
+        return (
+          <code className={className} {...props}>
+            {children}
+          </code>
+        );
+      },
+    }}
+  >
+    {m.answer}
+  </ReactMarkdown>
+</div>
             <Citations repoId={repoId} refs={m.references} />
           </div>
         ))}
