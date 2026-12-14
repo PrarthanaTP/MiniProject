@@ -361,11 +361,10 @@ def retrieve(repo_id: str, question: str, k: int = 6, analysis_context: dict | N
             if is_example:
                 fused[i] *= 0.7
 
-        elif documentation_query or example_query:
-            if is_docs:
-                fused[i] *= 1.5
+        elif (documentation_query or example_query) and is_docs:
+            fused[i] *= 1.5
 
-    top = sorted(fused, key=lambda i: -fused[i])[:k]
+    top = sorted(fused, key=lambda i: -fused[i])[:k]    
 
     return [chunks[i] for i in top]
 

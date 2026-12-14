@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 
 
-
 def chunk_file(
     path: str,
     language: str | None,
