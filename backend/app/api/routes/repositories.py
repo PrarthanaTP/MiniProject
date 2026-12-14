@@ -87,37 +87,56 @@ def add_github(body: GithubIn, bg: BackgroundTasks, db: Session = Depends(get_db
     return {"id": repo.id, "status": repo.status}
 
 
+
 @router.post("/upload", status_code=202)
 async def upload_zip(bg: BackgroundTasks, file: UploadFile = UploadField(...), db: Session = Depends(get_db)):
     filename = file.filename or "upload.zip"
     if not filename.lower().endswith(".zip"):
         raise HTTPException(422, "Upload a .zip file")
+
     repo = Repository(name=Path(filename).stem[:150], source="zip")
     db.add(repo)
     db.commit()
+
     settings.repos_dir.mkdir(parents=True, exist_ok=True)
     tmp = settings.repos_dir / f"{repo.id}.zip"
-    size = 0
-    with tmp.open("wb") as out:  # stream to disk and enforce the cap while reading
-        while chunk := await file.read(MB):
-            size += len(chunk)
-            if size > settings.max_zip_mb * MB:
-                out.close()
-                tmp.unlink(missing_ok=True)
-                db.delete(repo)
-                db.commit()
-                raise HTTPException(413, f"ZIP is larger than {settings.max_zip_mb} MB")
-            out.write(chunk)
-    if not zipfile.is_zipfile(tmp):
+
+    try:
+        size = 0
+        with tmp.open("wb") as out:
+            while chunk := await file.read(MB):
+                size += len(chunk)
+                if size > settings.max_zip_mb * MB:
+                    raise HTTPException(
+                        413, f"ZIP is larger than {settings.max_zip_mb} MB"
+                    )
+                out.write(chunk)
+
+        if not zipfile.is_zipfile(tmp):
+            raise HTTPException(422, "That file is not a valid ZIP archive")
+
+    except Exception:
         tmp.unlink(missing_ok=True)
         db.delete(repo)
         db.commit()
-        raise HTTPException(422, "That file is not a valid ZIP archive")
+        raise
+
     dest = settings.repos_dir / repo.id
-    bg.add_task(run_pipeline, repo.id,
-                lambda: safe_extract_zip(tmp, dest, max_entries=settings.max_files * 4,
-                                         max_total_bytes=settings.max_extracted_mb * MB))
+
+    def load():
+        try:
+            return safe_extract_zip(
+                tmp,
+                dest,
+                max_entries=settings.max_files * 4,
+                max_total_bytes=settings.max_extracted_mb * MB,
+            )
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    bg.add_task(run_pipeline, repo.id, load)
     return {"id": repo.id, "status": repo.status}
+
 
 
 # ------------------------------------------------------------------ status + analysis

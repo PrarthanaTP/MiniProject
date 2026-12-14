@@ -14,37 +14,57 @@ class UnsafeArchive(Exception):
     """Raised for archives we refuse to extract. The message is safe to show to users."""
 
 
+
 def safe_extract_zip(zip_path, dest, max_entries: int = 20000, max_total_bytes: int = 500 * 1024 * 1024) -> Path:
     zip_path, dest = Path(zip_path), Path(dest)
-    dest.mkdir(parents=True, exist_ok=True)
+
+    # Never delete a directory that existed before this extraction.
+    if dest.exists():
+        raise UnsafeArchive("The extraction destination already exists.")
+
+    dest.mkdir(parents=True, exist_ok=False)
     root = dest.resolve()
+
     try:
-        zf = zipfile.ZipFile(zip_path)
-    except zipfile.BadZipFile as exc:
-        raise UnsafeArchive("That file is not a valid ZIP archive.") from exc
-    with zf:
-        infos = zf.infolist()
-        if len(infos) > max_entries:
-            raise UnsafeArchive(f"The archive has more than {max_entries} entries.")
-        total = 0
-        for info in infos:
-            if stat.S_ISLNK(info.external_attr >> 16):
-                raise UnsafeArchive("The archive contains a symbolic link, which is not allowed.")
-            target = (root / info.filename).resolve()
-            if not target.is_relative_to(root):
-                raise UnsafeArchive("The archive contains a path that escapes its folder.")
-            if info.is_dir():
-                target.mkdir(parents=True, exist_ok=True)
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(info) as src, target.open("wb") as out:
-                while chunk := src.read(65536):
-                    total += len(chunk)
-                    if total > max_total_bytes:
-                        raise UnsafeArchive("The archive expands to more than the allowed size.")
-                    out.write(chunk)
-    zip_path.unlink(missing_ok=True)
-    return _unwrap_single_root(root)
+        try:
+            zf = zipfile.ZipFile(zip_path)
+        except (zipfile.BadZipFile, OSError) as exc:
+            raise UnsafeArchive("That file is not a valid ZIP archive.") from exc
+
+        with zf:
+            infos = zf.infolist()
+            if len(infos) > max_entries:
+                raise UnsafeArchive(f"The archive has more than {max_entries} entries.")
+
+            total = 0
+            for info in infos:
+                if stat.S_ISLNK(info.external_attr >> 16):
+                    raise UnsafeArchive("The archive contains a symbolic link, which is not allowed.")
+
+                target = (root / info.filename).resolve()
+                if not target.is_relative_to(root):
+                    raise UnsafeArchive("The archive contains a path that escapes its folder.")
+
+                if info.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info) as src, target.open("wb") as out:
+                    while chunk := src.read(65536):
+                        total += len(chunk)
+                        if total > max_total_bytes:
+                            raise UnsafeArchive("The archive expands to more than the allowed size.")
+                        out.write(chunk)
+
+        zip_path.unlink(missing_ok=True)
+        return _unwrap_single_root(root)
+
+    except Exception:
+        import shutil
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+
 
 
 def _unwrap_single_root(root: Path) -> Path:
