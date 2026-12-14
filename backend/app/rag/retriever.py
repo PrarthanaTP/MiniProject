@@ -30,6 +30,18 @@ SYSTEM = (
     "Explain how the important modules and files connect. "
     "Do not focus only on one algorithm, function, or individual feature. "
 
+    "For questions about database files or database handling, identify all actual "
+    "database implementation files first. Databases include relational databases, "
+    "document databases, and persistent vector databases such as ChromaDB. "
+    "Treat chromadb.PersistentClient() as database initialization, "
+    "collection.add() as database storage, and collection.query() as database retrieval. "
+    "Distinguish actual storage implementation from configuration files, API routes, "
+    "retrieval services, and documentation. "
+    "Explain each relevant file's responsibility using the provided snippets. "
+    "Do not treat a README mention or a configuration variable alone as proof that "
+    "a file implements database operations. Include supporting files only when their "
+    "responsibility is established by the snippets. "
+
     "For questions about a specific feature or function, explain only that feature's workflow. "
     "Be concise, structured and practical: the reader is a new developer."
 )
@@ -132,6 +144,118 @@ def _looks_like_test(path: str) -> bool:
     return "/tests/" in low or "/test/" in low or name.startswith("test_") or ".test." in name or ".spec." in name
 
 
+def _is_database_query(question: str) -> bool:
+    q = question.lower()
+    terms = (
+        "database",
+        "databases",
+        "db connection",
+        "database connection",
+        "database schema",
+        "database model",
+        "sql query",
+        "orm",
+        "persistence",
+        "data storage",
+    )
+    return any(term in q for term in terms) or bool(
+        re.search(r"\b(db|sql)\b", q)
+    )
+
+
+def _database_relevance(chunk: dict) -> float:
+    path = chunk["path"].replace("\\", "/").lower()
+    name = path.rsplit("/", 1)[-1]
+    content = chunk["text"].lower()
+
+    score = 0.0
+
+    # Database-related file and directory names.
+    if name.startswith(("database.", "db.")):
+        score += 0.35
+    elif "/database/" in f"/{path}" or "/db/" in f"/{path}":
+        score += 0.25
+
+    # Model/schema filenames alone are not database evidence.
+    # Require actual ORM or persistence indicators in the source.
+    if name.startswith(("model.", "models.", "schema.", "schemas.")):
+        orm_indicators = (
+            "__tablename__",
+            "declarative_base",
+            "sqlalchemy",
+            "django.db",
+            "mongoose",
+            "sequelize",
+            "typeorm",
+            "prisma",
+            "peewee",
+            "tortoise",
+        )
+
+        if any(term in content for term in orm_indicators):
+            score += 0.22
+
+    if any(term in path for term in ("migration", "persistence", "storage")):
+        score += 0.15
+
+    # Actual database implementation indicators.
+    indicators = (
+        # JSON-based persistence indicators
+        ".sessions.json",
+        "json.dump(",
+        "json.load(",
+        "json.dumps(",
+        "json.loads(",
+
+         # ChromaDB vector storage indicators
+        "chromadb",
+        "persistentclient",
+        "collection.add",
+        "collection.query",
+        "embeddingengine",
+        "persist_directory",
+        "chroma_persist_dir",
+        "create_engine",
+        "sessionmaker",
+        "declarative_base",
+        "__tablename__",
+        "base.metadata",
+        "database_url",
+        "sqlite",
+        "postgresql",
+        "psycopg",
+        "pymysql",
+        "mongodb",
+        "mongoose",
+        "prisma",
+        "sequelize",
+        "typeorm",
+        "django.db",
+        "db.session",
+        "engine.connect",
+        "cursor.execute",
+        "session.add",
+        "session.commit",
+        "foreignkey",
+        "relationship(",
+    )
+
+    score += sum(0.10 for term in indicators if term in content)
+
+    # RAG agents that use the database/vector store are supporting files.
+    if "/agents/" in f"/{path}" and any(
+        term in content
+        for term in (
+            "ragagent",
+            "embedding_engine.search",
+            "embeddingengine.search",
+        )
+    ):
+        score += 0.25
+
+    return score
+
+
 def forget(repo_id: str) -> None:
     _cache.pop(repo_id, None)
 
@@ -187,6 +311,7 @@ def retrieve(repo_id: str, question: str, k: int = 6, analysis_context: dict | N
 
 
     documentation_query = _is_documentation_query(question)
+    database_query = _is_database_query(question)
     example_query = "examples" in q
     workflow_query = any(
     	term in q
@@ -333,6 +458,23 @@ def retrieve(repo_id: str, question: str, k: int = 6, analysis_context: dict | N
                     # Avoid duplicate full-file chunks when function chunks exist.
                     fused[i] = fused.get(i, 0) * 0.10
 
+    # Prioritize actual database implementation files.
+    if database_query:
+        database_scores = {
+            i: _database_relevance(chunk)
+            for i, chunk in enumerate(chunks)
+        }
+
+        relevant_database_chunks = {
+            i: score
+            for i, score in database_scores.items()
+            if score > 0
+        }
+
+        if relevant_database_chunks:
+            # Preserve existing retrieval candidates and boost database-related files.
+            for i, score in relevant_database_chunks.items():
+                fused[i] = fused.get(i, 0.0) + score
     
     # Ranking adjustments
     for i in list(fused):

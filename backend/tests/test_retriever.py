@@ -258,3 +258,214 @@ def test_readme_variants_scanned_indexed_and_not_counted_as_languages(tmp_path, 
         assert res["references"][0]["path"] == readme_name
     finally:
         forget(repo_id)
+
+
+def test_database_question_prioritizes_database_implementation_files():
+    repo_id = "test-retriever-database"
+
+    _index_repo(
+        repo_id,
+        [
+            (
+                "backend/database.py",
+                "python",
+                (
+                    "from sqlalchemy import create_engine\n"
+                    "DATABASE_URL = 'sqlite:///app.db'\n"
+                    "engine = create_engine(DATABASE_URL)\n"
+                    "def get_database_session():\n"
+                    "    return engine.connect()\n"
+                ),
+                [
+                    {
+                        "name": "get_database_session",
+                        "kind": "function",
+                        "start_line": 4,
+                        "end_line": 5,
+                    }
+                ],
+            ),
+            (
+                "backend/models.py",
+                "python",
+                (
+                    "from sqlalchemy import Column, Integer, String\n"
+                    "from sqlalchemy.orm import declarative_base\n"
+                    "Base = declarative_base()\n"
+                    "class User(Base):\n"
+                    "    __tablename__ = 'users'\n"
+                    "    id = Column(Integer, primary_key=True)\n"
+                    "    name = Column(String)\n"
+                ),
+                [
+                    {
+                        "name": "User",
+                        "kind": "class",
+                        "start_line": 4,
+                        "end_line": 7,
+                    }
+                ],
+            ),
+            (
+                "frontend/src/components/ChatInterface.jsx",
+                "javascript",
+                (
+                    "export function ChatInterface() {\n"
+                    "  // Displays database information received from the API.\n"
+                    "  return <div>Database dashboard</div>;\n"
+                    "}\n"
+                ),
+                [
+                    {
+                        "name": "ChatInterface",
+                        "kind": "function",
+                        "start_line": 1,
+                        "end_line": 4,
+                    }
+                ],
+            ),
+        ],
+    )
+
+    try:
+        hits = retrieve(repo_id, "Which files handle the database?")
+
+        assert hits
+        retrieved_paths = {hit["path"] for hit in hits}
+
+        assert "backend/database.py" in retrieved_paths
+        assert "backend/models.py" in retrieved_paths
+        assert hits[0]["path"] in {
+            "backend/database.py",
+            "backend/models.py",
+        }
+    finally:
+        forget(repo_id)
+
+
+def test_database_question_prioritizes_chromadb_implementation():
+    repo_id = "test-retriever-chromadb"
+
+    _index_repo(
+        repo_id,
+        [
+            (
+                "backend/core/embeddings.py",
+                "python",
+                (
+                    "import chromadb\n"
+                    "class EmbeddingEngine:\n"
+                    "    def __init__(self, persist_directory):\n"
+                    "        self.client = chromadb.PersistentClient("
+                    "path=persist_directory)\n"
+                    "    def embed_repository(self, documents):\n"
+                    "        self.collection.add(documents=documents)\n"
+                    "    def search(self, query):\n"
+                    "        return self.collection.query(query_texts=[query])\n"
+                ),
+                [
+                    {
+                        "name": "EmbeddingEngine",
+                        "kind": "class",
+                        "start_line": 2,
+                        "end_line": 9,
+                    }
+                ],
+            ),
+            (
+                "README.md",
+                "markdown",
+                "The project uses a database to store repository information.",
+                [],
+            ),
+        ],
+    )
+
+    try:
+        hits = retrieve(repo_id, "Which files handle the database?")
+
+        assert hits
+        assert hits[0]["path"] == "backend/core/embeddings.py"
+    finally:
+        forget(repo_id)
+
+def test_database_question_retrieves_storage_and_supporting_files():
+    repo_id = "test-retriever-database-support"
+
+    _index_repo(
+        repo_id,
+        [
+            (
+                "backend/core/embeddings.py",
+                "python",
+                (
+                    "import chromadb\n"
+                    "class EmbeddingEngine:\n"
+                    "    def __init__(self, persist_directory):\n"
+                    "        self.client = chromadb.PersistentClient("
+                    "path=persist_directory)\n"
+                    "    def embed_repository(self, documents):\n"
+                    "        self.collection.add(documents=documents)\n"
+                    "    def search(self, query):\n"
+                    "        return self.collection.query(query_texts=[query])\n"
+                ),
+                [{"name": "EmbeddingEngine", "kind": "class",
+                  "start_line": 2, "end_line": 8}],
+            ),
+            (
+                "backend/api/routes.py",
+                "python",
+                (
+                    "import json\n"
+                    "def _save_sessions(sessions):\n"
+                    "    with open('data/.sessions.json', 'w') as file:\n"
+                    "        json.dump(sessions, file)\n"
+                    "def _load_sessions():\n"
+                    "    with open('data/.sessions.json') as file:\n"
+                    "        return json.load(file)\n"
+                ),
+                [
+                    {"name": "_save_sessions", "kind": "function",
+                     "start_line": 2, "end_line": 4},
+                    {"name": "_load_sessions", "kind": "function",
+                     "start_line": 5, "end_line": 7},
+                ],
+            ),
+            (
+                "backend/agents/rag_agent.py",
+                "python",
+                (
+                    "class RAGAgent:\n"
+                    "    def __init__(self, embedding_engine):\n"
+                    "        self.embedding_engine = embedding_engine\n"
+                    "    def execute(self, repo_id, question):\n"
+                    "        return self.embedding_engine.search(repo_id, question)\n"
+                ),
+                [{"name": "RAGAgent", "kind": "class",
+                  "start_line": 1, "end_line": 5}],
+            ),
+            (
+                "frontend/src/components/ChatInterface.jsx",
+                "javascript",
+                (
+                    "export function ChatInterface() {\n"
+                    "    return <div>Database dashboard</div>;\n"
+                    "}\n"
+                ),
+                [{"name": "ChatInterface", "kind": "function",
+                  "start_line": 1, "end_line": 3}],
+            ),
+        ],
+    )
+
+    try:
+        hits = retrieve(repo_id, "Which files handle the database?")
+        retrieved_paths = {hit["path"] for hit in hits}
+
+        assert "backend/core/embeddings.py" in retrieved_paths
+        assert "backend/api/routes.py" in retrieved_paths
+        assert "backend/agents/rag_agent.py" in retrieved_paths
+
+        assert "frontend/src/components/ChatInterface.jsx" not in retrieved_paths
+    finally:
+        forget(repo_id)
