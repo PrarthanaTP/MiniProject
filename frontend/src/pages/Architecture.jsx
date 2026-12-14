@@ -1,9 +1,11 @@
-import { useMemo, useState } from "react";
+
+import { lazy, Suspense, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import DependencyGraph from "../components/DependencyGraph.jsx";
 import QueryState from "../components/QueryState.jsx";
 import { getGraph } from "../services/api.js";
+
+const DependencyGraph = lazy(() => import("../components/DependencyGraph.jsx"));
 
 const MAX_NODES = 300;
 
@@ -66,7 +68,9 @@ function GraphView({ id, g, selected, setSelected }) {
       )}
 
       <div className="grid gap-4 lg:grid-cols-[1fr_20rem]">
-        <DependencyGraph nodes={nodes} edges={edges} selected={selected} onSelect={setSelected} />
+        <Suspense fallback={<div className="p-6 text-center">Loading dependency graph...</div>}>
+          <DependencyGraph nodes={nodes} edges={edges} selected={selected} onSelect={setSelected} />
+        </Suspense>
         <aside className="space-y-5 text-sm">
           {info ? (
             <section>
