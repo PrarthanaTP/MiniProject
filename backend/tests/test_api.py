@@ -1,6 +1,7 @@
 """End-to-end API test: upload a ZIP, wait for analysis, query every endpoint."""
 from fastapi.testclient import TestClient
 
+from app.config import settings
 from app.main import app
 from tests.sample_repo import make_zip
 
@@ -14,6 +15,8 @@ def _upload(client):
 def test_full_flow():
     with TestClient(app) as client:
         rid = _upload(client)  # TestClient runs the background job before returning
+        # Temporary ZIP must be deleted after successful extraction.
+        assert not (settings.repos_dir / f"{rid}.zip").exists()
         st = client.get(f"/api/repositories/{rid}/status").json()
         assert st["status"] == "done", st
 
