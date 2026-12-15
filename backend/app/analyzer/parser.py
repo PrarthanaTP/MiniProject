@@ -43,6 +43,59 @@ def _text(node) -> str:
     return node.text.decode("utf-8", "replace") if node is not None else ""
 
 
+def _parameter_names(parameters) -> list[str]:
+    """Extract parameter names from a Tree-sitter parameter node."""
+    if parameters is None:
+        return []
+
+    names = []
+
+    for parameter in parameters.named_children:
+        kind = parameter.type
+        candidate = None
+
+        if kind in ("default_parameter", "assignment_pattern"):
+            candidate = parameter.child_by_field_name("name")
+            if candidate is None:
+                candidate = parameter.child_by_field_name("left")
+
+        elif kind in (
+            "required_parameter",
+            "optional_parameter",
+            "typed_parameter",
+            "typed_default_parameter",
+        ):
+            candidate = parameter.child_by_field_name("pattern")
+            if candidate is None:
+                candidate = parameter.child_by_field_name("name")
+
+        elif kind in (
+            "list_splat_pattern",
+            "dictionary_splat_pattern",
+            "rest_pattern",
+        ):
+            candidate = parameter.child_by_field_name("name")
+            if candidate is None and parameter.named_children:
+                candidate = parameter.named_children[0]
+
+        else:
+            candidate = parameter
+
+        if candidate is None and parameter.named_children:
+            candidate = parameter.named_children[0]
+
+        name = _text(candidate).strip()
+
+        if name:
+            name = name.lstrip("*").strip()
+            if name:
+                names.append(name)
+
+    return names
+
+
+
+
 def _ts_python(tree) -> dict:
     symbols, imports = [], []
     stack = [(tree.root_node, False)]
@@ -59,12 +112,19 @@ def _ts_python(tree) -> dict:
 
             if name:
                 kind = "class" if t == "class_definition" else ("method" if in_class else "function")
-                symbols.append({
+                symbol = {
                     "name": name,
                     "kind": kind,
                     "start_line": node.start_point[0] + 1,
                     "end_line": node.end_point[0] + 1,
-                })
+                }
+
+                if t == "function_definition":
+                    symbol["params"] = _parameter_names(
+                        node.child_by_field_name("parameters")
+                    )
+
+                symbols.append(symbol)
 
             if t == "class_definition":
                 child_in_class = True
@@ -101,10 +161,22 @@ def _ts_js(tree) -> dict:
     symbols, imports = [], []
     stack = [(tree.root_node, False)]
 
-    def add(name, kind, node):
+    def add(name, kind, node, parameter_node=None):
         if name:
-            symbols.append({"name": name, "kind": kind,
-                            "start_line": node.start_point[0] + 1, "end_line": node.end_point[0] + 1})
+            symbol = {
+                "name": name,
+                "kind": kind,
+                "start_line": node.start_point[0] + 1,
+                "end_line": node.end_point[0] + 1,
+            }
+
+            if kind in ("function", "method"):
+                source_node = parameter_node if parameter_node is not None else node
+                symbol["params"] = _parameter_names(
+                    source_node.child_by_field_name("parameters")
+                )
+
+        symbols.append(symbol)
 
     def spec(node):
         return _text(node).strip("'\"`") if node is not None else ""
@@ -124,8 +196,15 @@ def _ts_js(tree) -> dict:
             add(_text(node.child_by_field_name("name")), "method", node)
         elif t == "variable_declarator":
             value = node.child_by_field_name("value")
-            if value is not None and value.type in ("arrow_function", "function_expression", "function"):
-                add(_text(node.child_by_field_name("name")), "function", node)
+            if value is not None and value.type in (
+                "arrow_function", "function_expression", "function"
+            ):
+                add(
+                    _text(node.child_by_field_name("name")),
+                    "function",
+                    node,
+                    value,
+                )
         elif t == "import_statement" or t == "export_statement" and node.child_by_field_name("source") is not None:
             imports.append({"module": spec(node.child_by_field_name("source")), "names": [], "level": 0})
         elif t == "call_expression":
@@ -167,7 +246,23 @@ def _py_regex(src: str) -> dict:
             while class_indents and class_indents[-1] >= indent:
                 class_indents.pop()
             kind = "class" if kw == "class" else ("method" if class_indents else "function")
-            symbols.append({"name": name, "kind": kind, "start_line": i + 1, "end_line": end + 1})
+            symbol = {
+                "name": name,
+                "kind": kind,
+                "start_line": i + 1,
+                "end_line": end + 1,
+            }
+
+            if kw == "def":
+                signature = line[m.end():]
+                params = signature.split("(", 1)[1].split(")", 1)[0]
+                symbol["params"] = [
+                    re.sub(r"^\*+", "", part.split("=", 1)[0].split(":", 1)[0].strip())
+                    for part in params.split(",")
+                    if part.strip()
+                ]
+
+            symbols.append(symbol)
             if kw == "class":
                 class_indents.append(indent)
             continue
@@ -225,7 +320,24 @@ def _js_regex(src: str) -> dict:
             m = rx.match(line)
             if m:
                 end = _block_end(lines, i)
-                symbols.append({"name": m.group(1), "kind": kind, "start_line": i + 1, "end_line": end + 1})
+                symbol = {
+                    "name": m.group(1),
+                    "kind": kind,
+                    "start_line": i + 1,
+                    "end_line": end + 1,
+                }
+
+                if kind in ("function", "method"):
+                    signature = line[m.end():]
+                    if "(" in signature and ")" in signature:
+                        params = signature.split("(", 1)[1].split(")", 1)[0]
+                        symbol["params"] = [
+                            part.split("=", 1)[0].split(":", 1)[0].strip()
+                            for part in params.split(",")
+                            if part.strip()
+                        ]
+
+                symbols.append(symbol)
                 if kind == "class":
                     class_end = end
                 break
