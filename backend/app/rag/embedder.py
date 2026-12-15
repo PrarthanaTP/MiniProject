@@ -55,7 +55,11 @@ def index_chunks(repo_id: str, chunks: list[dict]) -> bool:
             col.add(
                 ids=[f"{repo_id}:{i + j}" for j in range(len(batch))],
                 documents=[c["text"] for c in batch],
-                embeddings=model.encode([c["text"] for c in batch]).tolist(),
+                embeddings=model.encode(
+                    [c["text"] for c in batch],
+                    batch_size=64,
+                    show_progress_bar=False,
+                ).tolist(),
                 metadatas=[{"i": i + j, "path": c["path"], "symbol": c["symbol"],
                             "start_line": c["start_line"], "end_line": c["end_line"]} for j, c in enumerate(batch)],
             )
