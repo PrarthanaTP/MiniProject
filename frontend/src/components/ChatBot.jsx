@@ -73,7 +73,7 @@ export default function ChatBot({ repoId }) {
   const items = history.data ?? [];
 
   return (
-    <div className="flex h-[calc(100vh-14rem)] min-h-[420px] flex-col overflow-hidden rounded-2xl border border-border bg-panel shadow-sm">
+    <div className="flex h-[calc(100vh-8rem)] min-h-[650px] flex-col overflow-hidden rounded-2xl border border-border bg-panel shadow-sm">
 
       <div className="flex items-center justify-between border-b border-border px-5 py-4">
         <div>
