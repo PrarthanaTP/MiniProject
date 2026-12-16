@@ -6,7 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from .api.routes import repositories
 from .config import settings
 from .database.connection import init_db
-from .rag.embedder import vectors_available, _model
+from .rag.embedder import _model, vectors_available
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -15,7 +16,7 @@ async def lifespan(_app: FastAPI):
     if vectors_available():
         try:
             _model()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             print(f"Vector model initialization failed: {exc}")
 
     yield
