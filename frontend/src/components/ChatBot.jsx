@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import { askQuestion, errorMessage, getChat } from "../services/api.js";
+import MermaidDiagram from "./MermaidDiagram.jsx";
 
 const STARTERS = [
   "Where does the application start?",
@@ -72,7 +73,7 @@ export default function ChatBot({ repoId }) {
   const items = history.data ?? [];
 
   return (
-    <div className="flex h-[calc(100vh-14rem)] min-h-[420px] flex-col overflow-hidden rounded-2xl border border-border bg-panel shadow-sm">
+    <div className="flex h-[calc(100vh-8rem)] min-h-[650px] flex-col overflow-hidden rounded-2xl border border-border bg-panel shadow-sm">
 
       <div className="flex items-center justify-between border-b border-border px-5 py-4">
         <div>
@@ -138,18 +139,36 @@ export default function ChatBot({ repoId }) {
               {m.question}
             </div>
 
-            <div className="max-w-[95%] rounded-2xl rounded-bl-sm border border-border bg-paper p-4">
+            <div className="max-w-[95%] rounded-2xl rounded-bl-sm border border-line bg-paper p-4">
               <div className="mb-3 flex items-center gap-2">
                 <span className="grid h-7 w-7 place-items-center rounded-lg bg-accent-soft text-sm text-accent">
-                  ✦
+                  AI
                 </span>
                 <span className="text-xs font-semibold text-muted">
                   AI ASSISTANT
                 </span>
               </div>
 
-              <div className="prose prose-sm max-w-none break-words text-sm leading-6">
-                <ReactMarkdown>{m.answer}</ReactMarkdown>
+              <div className="md prose prose-sm max-w-none break-words text-sm leading-6">
+                <ReactMarkdown
+                  components={{
+                    code({ className, children, ...props }) {
+                      const language = /language-(\w+)/.exec(className || "")?.[1];
+
+                      if (language === "mermaid") {
+                        return <MermaidDiagram chart={String(children).replace(/\n$/, "")} />;
+                      }
+
+                      return (
+                        <code className={className} {...props}>
+                          {children}
+                        </code>
+                      );
+                    },
+                  }}
+                >
+                  {m.answer}
+                </ReactMarkdown>
               </div>
 
               <Citations repoId={repoId} refs={m.references} />

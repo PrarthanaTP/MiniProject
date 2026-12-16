@@ -469,3 +469,26 @@ def test_database_question_retrieves_storage_and_supporting_files():
         assert "frontend/src/components/ChatInterface.jsx" not in retrieved_paths
     finally:
         forget(repo_id)
+
+
+def test_flowchart_prioritizes_named_function(sample_doc_repo):
+    hits = retrieve(
+        sample_doc_repo,
+        "Generate a flowchart for the login function",
+    )
+
+    assert hits
+    assert any(
+        hit["path"] == "src/auth.py" and hit["symbol"] == "login"
+        for hit in hits
+    )
+
+
+def test_flowchart_prioritizes_requested_functions(sample_doc_repo):
+    hits = retrieve(
+        sample_doc_repo,
+        "Generate a flowchart showing the login function",
+    )
+
+    assert hits
+    assert hits[0]["symbol"] == "login"

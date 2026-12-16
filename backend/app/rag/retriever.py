@@ -259,6 +259,16 @@ def _database_relevance(chunk: dict) -> float:
 def forget(repo_id: str) -> None:
     _cache.pop(repo_id, None)
 
+def _requested_function_names(question: str, chunks: list[dict]) -> set[str]:
+    """Find function names explicitly mentioned in the question."""
+    words = set(re.findall(r"\b[a-zA-Z_]\w*\b", question.lower()))
+
+    return {
+        symbol
+        for chunk in chunks
+        if (symbol := (chunk.get("symbol") or "").lower())
+        and symbol in words
+    }
 
 def retrieve(repo_id: str, question: str, k: int = 6, analysis_context: dict | None = None) -> list[dict]:
     chunks, bm25 = _load(repo_id)
@@ -271,6 +281,7 @@ def retrieve(repo_id: str, question: str, k: int = 6, analysis_context: dict | N
     if overall_workflow_query:
         k = max(k, 10)
 
+    requested_functions = _requested_function_names(question, chunks)
     architecture_query = any(
     term in q
     for term in (
@@ -309,10 +320,11 @@ def retrieve(repo_id: str, question: str, k: int = 6, analysis_context: dict | N
         )
     )
 
-
     documentation_query = _is_documentation_query(question)
     database_query = _is_database_query(question)
     example_query = "examples" in q
+    flowchart_query = _is_flowchart_request(question)
+
     workflow_query = any(
     	term in q
     	for term in (
@@ -355,7 +367,7 @@ def retrieve(repo_id: str, question: str, k: int = 6, analysis_context: dict | N
         	"from ingestion to",
     	)
     )
-
+    workflow_query = workflow_query or flowchart_query
 
     candidate_k = k * 4
     fused: dict[int, float] = {}
@@ -430,7 +442,7 @@ def retrieve(repo_id: str, question: str, k: int = 6, analysis_context: dict | N
         code_extensions = (
             ".py", ".js", ".jsx", ".ts", ".tsx",
             ".java", ".c", ".cpp", ".h", ".hpp",
-            ".go", ".rs", ".php", ".rb",
+            ".go", ".rs", ".php", ".rb", ".cs",
         )
 
         # Identify files that have function-level chunks.
@@ -475,8 +487,16 @@ def retrieve(repo_id: str, question: str, k: int = 6, analysis_context: dict | N
             # Preserve existing retrieval candidates and boost database-related files.
             for i, score in relevant_database_chunks.items():
                 fused[i] = fused.get(i, 0.0) + score
-    
+
     # Ranking adjustments
+    # Prioritize functions explicitly named in the question.
+    if requested_functions:
+        for i in fused:
+            symbol = (chunks[i].get("symbol") or "").lower()
+
+            if symbol and symbol in requested_functions:
+                fused[i] *= 5.0
+
     for i in list(fused):
         path = chunks[i]["path"].replace("\\", "/").lower()
 
@@ -506,7 +526,35 @@ def retrieve(repo_id: str, question: str, k: int = 6, analysis_context: dict | N
         elif (documentation_query or example_query) and is_docs:
             fused[i] *= 1.5
 
-    top = sorted(fused, key=lambda i: -fused[i])[:k]    
+        if workflow_query and not (chunks[i].get("symbol") or "").strip():
+            fused[i] *= 0.5
+
+    if requested_functions:
+        exact_matches = [
+            i for i in fused
+            if (chunks[i].get("symbol") or "").lower() in requested_functions
+        ]
+
+        if exact_matches:
+            related_matches = []
+
+            for i in fused:
+                if i in exact_matches:
+                    continue
+
+                chunk_text = chunks[i]["text"]
+
+                if any(
+                    re.search(rf"\b{re.escape(name)}\b", chunk_text)
+                    for name in requested_functions
+                ):
+                    related_matches.append(i)
+
+            top = (exact_matches + related_matches)[:k]
+        else:
+            top = sorted(fused, key=lambda i: -fused[i])[:k]
+    else:
+        top = sorted(fused, key=lambda i: -fused[i])[:k]
 
     return [chunks[i] for i in top]
 
@@ -543,9 +591,23 @@ def answer_question(
             return {"answer": MISSING_DOCS, "references": [], "mode": "none"}
 
         return {"answer": NOT_FOUND, "references": [], "mode": "none"}
+    refs = _refs(hits)  # references come from retrieved chunks only, never from model output
 
-    refs = _refs(hits)
+    if _is_flowchart_request(question) and llm_available():
+        try:
+            diagram = _generate_flowchart(question, hits)
 
+            if "```mermaid" in diagram and "flowchart" in diagram:
+                return {
+                    "answer": diagram,
+                    "references": refs,
+                    "mode": "diagram",
+                }
+
+            log.warning("Gemini returned an invalid Mermaid flowchart.")
+
+        except Exception as exc:
+            log.warning("Flowchart generation failed: %s", exc)
     if llm_available():
         context = "\n\n".join(
             f"[{i + 1}] {h['text']}" for i, h in enumerate(hits)
@@ -603,3 +665,75 @@ def answer_question(
         "references": refs,
         "mode": "extractive",
     }
+def _is_flowchart_request(question: str) -> bool:
+    """Identify requests asking for a visual code flow."""
+    terms = (
+        "flowchart",
+        "flow chart",
+        "flow diagram",
+        "draw a diagram",
+        "generate a diagram",
+        "visualize the flow",
+    )
+    return any(term in question.lower() for term in terms)
+
+def _generate_flowchart(question: str, hits: list[dict]) -> str:
+    """Generate a Mermaid flowchart grounded only in retrieved code."""
+    context = "\n\n".join(
+        f"[{i + 1}] File: {h['path']}\n{h['text']}"
+        for i, h in enumerate(hits)
+    )
+
+    prompt = (
+        "Generate a Mermaid flowchart for the user's codebase question.\n\n"
+        "STRICT OUTPUT RULES:\n"
+        "1. Output ONLY one Mermaid code block. No introduction, explanation, "
+        "numbered list, or text outside the code block.\n"
+        "2. The code block MUST start with ```mermaid.\n"
+        "3. The first diagram line MUST be flowchart TD.\n"
+        "4. Use ONLY the supplied source-code snippets.\n"
+        "5. Represent the actual execution sequence and decision branches.\n"
+        "6. Include function calls and return steps where supported by the code.\n"
+        "7. Use descriptive node labels.\n"
+        "8. Use classDef and class statements for node colours.\n"
+        "9. Keep Mermaid syntax valid and simple.\n"
+        "10. Do not use HTML, links, click directives, or external resources.\n"
+        "11. Do not invent missing implementation details.\n\n"
+        f"Retrieved code:\n{context}\n\n"
+        f"User request: {question}\n\n"
+        "Return exactly this format:\n"
+        "```mermaid\n"
+        "flowchart TD\n"
+        "A[Start] --> B[Next step]\n"
+        "```\n"
+    )
+
+    return complete(
+        "You are a codebase flowchart generator. "
+        "You MUST return valid Mermaid syntax inside exactly one Mermaid code block.",
+        prompt,
+        max_tokens=1600,
+    )
+
+
+    prompt = (
+        "Analyze the following retrieved source-code snippets and answer the user's request "
+        "with a flowchart.\n\n"
+        "STRICT RULES:\n"
+        "1. Use ONLY the supplied code snippets. Never invent steps or behaviour.\n"
+        "2. Return a short explanation followed by exactly one Mermaid code block.\n"
+        "3. The Mermaid diagram must begin with 'flowchart TD'.\n"
+        "4. Use descriptive node labels and decision nodes where supported by the code.\n"
+        "5. Use classDef and class statements to apply different colours to nodes.\n"
+        "6. Keep Mermaid syntax valid and simple.\n"
+        "7. Do not use HTML, links, click directives, or external resources.\n"
+        "8. Cite supporting snippets in the explanation using [1], [2], etc.\n\n"
+        f"Retrieved code:\n{context}\n\n"
+        f"User request: {question}"
+    )
+
+    return complete(
+        "You are a codebase analyst. Generate accurate, readable Mermaid flowcharts.",
+        prompt,
+        max_tokens=1200,
+    )
